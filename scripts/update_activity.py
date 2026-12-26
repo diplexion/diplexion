@@ -21,19 +21,32 @@ query {
 """
 
 
-def weekly_counts():
+def activity_stats():
     response = subprocess.check_output(["gh", "api", "graphql", "-f", f"query={QUERY}"])
     result = json.loads(response)
     if result.get("errors"):
         raise RuntimeError("GitHub returned an incomplete calendar")
     calendar = result["data"]["user"]["contributionsCollection"]["contributionCalendar"]
-    weeks = calendar["weeks"][-WEEKS:]
-    if len(weeks) != WEEKS or any(not week["contributionDays"] for week in weeks):
-        raise ValueError("Missing weeks in GitHub contribution calendar")
-    return [
-        sum(day["contributionCount"] for day in week["contributionDays"])
-        for week in weeks
+    weeks = [
+        [day["contributionCount"] for day in week["contributionDays"]]
+        for week in calendar["weeks"]
     ]
+    recent_weeks = weeks[-WEEKS:]
+    if len(recent_weeks) != WEEKS or not all(recent_weeks):
+        raise ValueError("Missing weeks in GitHub contribution calendar")
+    counts = [sum(week) for week in recent_weeks]
+    return counts, current_streak([count for week in weeks for count in week])
+
+
+def current_streak(counts):
+    streak = 0
+    for offset, count in enumerate(reversed(counts)):
+        if count == 0:
+            if offset == 0: 
+                continue
+            break
+        streak += 1
+    return streak
 
 
 def sparkline(counts):
@@ -44,12 +57,13 @@ def sparkline(counts):
     )
 
 
-def update_readme(counts):
+def update_readme(counts, streak):
     original = README.read_text(encoding="utf-8")
     updated, matches = re.subn(
-        r'^    val activity = .*\n    val contributions = .*$',
+        r'^    val activity = .*\n    val contributions = .*(?:\n    val streak = .*)?$',
         f'    val activity = "{sparkline(counts)}"\n'
-        f'    val contributions = {sum(counts)} // last {WEEKS} weeks',
+        f'    val contributions = {sum(counts)}\n'
+        f'    val streak = {streak}',
         original,
         flags=re.MULTILINE,
     )
@@ -60,4 +74,4 @@ def update_readme(counts):
 
 
 if __name__ == "__main__":
-    update_readme(weekly_counts())
+    update_readme(*activity_stats())
